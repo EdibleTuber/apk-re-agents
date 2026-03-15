@@ -26,11 +26,11 @@ Small local models (7B parameters) can handle targeted security extraction tasks
  |           |                                             |
  |           |  MCP/SSE connections                        |
  |           |                                             |
- |   +-------+-------+-------+-------+----+----+----+     |
- |   |       |       |       |       |    |    |    |     |
- |   v       v       v       v       v    v    v    v     |
- |  [unpack][manifest][string][network][code][api][report] |
- |   :9000   :9001    :9002   :9003   :9004 :9005 :9006   |
+ |   +-------+-------+-------+-------+----+----+----+----+|
+ |   |       |       |       |       |    |    |    |    ||
+ |   v       v       v       v       v    v    v    v    ||
+ |  [unpack][mobsf_a][manifest][string][network][code][api][report]|
+ |   :9000   :9007    :9001    :9002   :9003  :9004 :9005 :9006   |
  |                                                         |
  |   Each agent = Docker container + MCP server            |
  |                                                         |
@@ -52,28 +52,35 @@ Small local models (7B parameters) can handle targeted security extraction tasks
 
 1. **Client submits an APK** via `POST /jobs` with `{"apk_path": "/work/input/some.apk"}`. Gets back a `job_id` immediately (HTTP 202).
 
-2. **Pipeline runs in background** through 6 stages:
+2. **Pipeline runs in background** through 7 stages:
 
 ```
 Stage 1: unpack (sequential)
   unpacker -> runs jadx + apktool, writes to /decompiled/
 
-Stage 2: parallel_analysis (concurrent)
+Stage 2: mobsf_pre_scan (sequential)
+  mobsf_analyzer -> uploads APK to MobSF REST API, digests results into 3 snippet
+                    files used by downstream agents as context; non-fatal if MobSF
+                    is unavailable or times out
+
+Stage 3: parallel_analysis (concurrent)
   manifest_analyzer  \
   string_extractor    }-- all run simultaneously
-  network_mapper     /
+  network_mapper     /   (network_mapper receives mobsf_network_context.txt)
 
-Stage 3: code_triage (sequential)
+Stage 4: code_triage (sequential)
   code_analyzer -> scores classes in batches of 5, writes to code_analyzer.json
+                   (receives mobsf_code_context.txt to boost flagged classes)
 
-Stage 4: code_deep (sequential)
+Stage 5: code_deep (sequential)
   code_analyzer -> reads triage results, deep-analyzes classes scoring >= 0.6
                    writes to code_analyzer_deep.json
 
-Stage 5: api_extraction (sequential)
+Stage 6: api_extraction (sequential)
   api_extractor -> regex extracts Retrofit endpoints, LLM enriches per-file
+                   (receives mobsf_api_flagged.txt for +10 scoring boost)
 
-Stage 6: report (sequential)
+Stage 7: report (sequential)
   report_synthesizer -> combines all findings into final report
 ```
 
@@ -110,6 +117,13 @@ Each agent is a Docker container running an MCP server over SSE on port 8080 (ma
 - `call_ollama(prompt, output_schema, ...)` -- calls Ollama with a Pydantic JSON schema for structured output, returns a validated model instance
 - `LIBRARY_PATH_SEGMENTS` -- canonical list of third-party library path prefixes to exclude from analysis (io/netty, okio, okhttp3, retrofit2, dagger, androidx, com/google, kotlin, io/grpc, org/slf4j, etc.)
 - `is_library_path(path)` -- helper to check if a file path belongs to a library
+
+**MobSF Analyzer** (`agents/mobsf_analyzer/server.py`) -- No LLM, pure REST. Uploads the APK to a locally-hosted MobSF instance via its REST API (upload → scan → report_json). Parses the JSON report into a `MobSFFindings` Pydantic model covering: cert analysis, apkid packer detection, NIAP compliance, manifest issues, high-severity code patterns, network security config issues, and vulnerable library list. Non-fatal — pipeline continues with empty context if MobSF is unreachable or times out (SCAN_TIMEOUT=600s).
+
+After `mobsf_pre_scan` completes, the coordinator reads `mobsf_analyzer.json` and writes 3 plain-text snippet files to the job findings directory for downstream agents to consume:
+- `mobsf_code_context.txt` — class-level code issues for code_analyzer triage system prompt
+- `mobsf_network_context.txt` — network security issues for network_mapper per-file prompt prefix
+- `mobsf_api_flagged.txt` — file stems of MobSF-flagged classes for api_extractor scoring boost
 
 **Unpacker** (`agents/unpacker/server.py`) -- Pure tooling, no LLM. Extends base agent with:
 - `run_jadx` -- decompiles APK to Java source (with deobfuscation)
@@ -175,6 +189,8 @@ Key constraints:
 - Structured output enforced via Pydantic JSON schema passed to Ollama
 - Agent reads its own files -- coordinator does not pass file content over MCP
 - Regex handles deterministic extraction (Retrofit annotations, URL literals); LLM handles ambiguous analysis (schemas, security classification)
+- All blocking/LLM calls are `async def` + `anyio.to_thread.run_sync` to avoid blocking the asyncio event loop (FastMCP does NOT run sync tools in a thread pool)
+- Ollama call timeout: 600s (raised from 120s — P40 hardware is slow on larger batches)
 
 ### Post-Processing: "LLM Generates, Code Validates"
 
@@ -216,6 +232,8 @@ All inter-agent communication uses Pydantic models serialized as JSON:
 - **EndpointFinding** -- URL, HTTP method, source class, request/response field shapes
 - **CodeAnalysisSummary** -- class name, relevance score, summary, flags
 - **NetworkFinding** -- endpoint, protocol, cert pinning, source class
+- **MobSFCertificate** -- subject, issuer, algorithm, valid_from/to, certificate findings list
+- **MobSFFindings** -- app_name, package_name, version, SDK levels, certificate, apkid detections, vulnerable libraries, manifest/code/NIAP/network security issues
 - **AgentResult** -- generic wrapper (agent name, job ID, status, findings dict)
 
 ## Communication Flow
@@ -258,15 +276,19 @@ The coordinator is the MCP **client**. Each agent is an MCP **server**. The coor
       smali/
   findings/
     {job_id}/
-      status.json             # Pipeline progress
-      unpacker.json           # Unpacker results
-      manifest_analyzer.json  # Manifest analysis
-      string_extractor.json   # Secrets/strings found
-      network_mapper.json     # Network behavior
-      code_analyzer.json      # Code triage (scores + flags)
-      code_analyzer_deep.json # Deep analysis of high-scoring classes
-      api_extractor.json      # API endpoints (regex + LLM enriched)
-      report_synthesizer.json # Final report
+      status.json                # Pipeline progress
+      unpacker.json              # Unpacker results
+      mobsf_analyzer.json        # Full MobSF structured findings
+      mobsf_code_context.txt     # Snippet: code issues for code_analyzer
+      mobsf_network_context.txt  # Snippet: network issues for network_mapper
+      mobsf_api_flagged.txt      # Snippet: flagged file stems for api_extractor
+      manifest_analyzer.json     # Manifest analysis
+      string_extractor.json      # Secrets/strings found
+      network_mapper.json        # Network behavior
+      code_analyzer.json         # Code triage (scores + flags)
+      code_analyzer_deep.json    # Deep analysis of high-scoring classes
+      api_extractor.json         # API endpoints (regex + LLM enriched)
+      report_synthesizer.json    # Final report
 ```
 
 ## Docker Setup
@@ -279,34 +301,46 @@ Containers that need to reach Ollama on the host use `extra_hosts: host.docker.i
 
 ## Model Allocation
 
-| Agent | Model | Rationale |
-|-------|-------|-----------|
-| Unpacker | none | Pure tooling (jadx + apktool) |
-| Manifest Analyzer | qwen2.5-coder:7b | Structured extraction, post-processing handles classification |
-| String Extractor | none | Pure regex + entropy |
-| Network Mapper | qwen2.5-coder:7b | Pattern recognition, post-processing validates endpoints |
-| Code Analyzer | glm-4.7-flash (30B MoE) | Needs accurate scoring, flag assignment, no hallucinations — 7B failed |
-| API Extractor | glm-4.7-flash (30B MoE) | Needs faithful URL extraction without fabrication — 7B fabricated prefixes |
-| Report Synthesizer | glm-4.7-flash (30B MoE) | Needs coherent long-form reasoning and accurate synthesis |
+| Agent | Model | Env Var | Rationale |
+|-------|-------|---------|-----------|
+| Unpacker | none | — | Pure tooling (jadx + apktool) |
+| MobSF Analyzer | none | — | Pure REST (httpx to MobSF API) |
+| Manifest Analyzer | qwen2.5-coder:7b | `SMALL_MODEL` | Structured extraction, post-processing handles classification |
+| String Extractor | none | — | Pure regex + entropy |
+| Network Mapper | qwen2.5-coder:7b | `SMALL_MODEL` | Pattern recognition, post-processing validates endpoints |
+| Code Analyzer | glm-4.7-flash | `REASONING_MODEL` | Needs accurate scoring and flag assignment |
+| API Extractor | glm-4.7-flash | `REASONING_MODEL` | Hybrid regex + faithful LLM enrichment per file |
+| Report Synthesizer | glm-4.7-flash | `REASONING_MODEL` | Coherent long-form reasoning and accurate synthesis |
+
+Models are set via `.env` file: `SMALL_MODEL=qwen2.5-coder:7b`, `REASONING_MODEL=glm-4.7-flash`
 
 ## Current State
 
-**Implemented and tested (113 tests):**
+**Implemented and tested:**
 - Coordinator (API + pipeline orchestrator + agent manager)
-- All data schemas
+- All data schemas (including MobSFFindings, MobSFCertificate)
 - Configuration with env vars
-- Base agent with MCP template + Ollama helper
+- Base agent with MCP template + Ollama helper (600s timeout)
 - Unpacker agent (jadx + apktool, with Dockerfile)
+- MobSF Analyzer agent (REST-only, with Dockerfile; non-fatal on timeout)
 - Manifest Analyzer agent (LLM-powered, with Dockerfile)
 - String Extractor agent (regex-based, with Dockerfile)
 - Network Mapper agent (LLM-powered, with Dockerfile)
 - Code Analyzer agent (LLM-powered, with Dockerfile)
 - API Extractor agent (LLM-powered, with Dockerfile)
 - Report Synthesizer agent (LLM-powered, with Dockerfile)
-- Docker Compose with coordinator + all 7 agents (complete pipeline)
-- End-to-end pipeline tested with real APK on inference server
+- Docker Compose with coordinator + MobSF service + all 8 agents (complete pipeline)
+- MobSF pre-pass with context snippet injection to downstream agents
+- All blocking tool calls made async via `anyio.to_thread.run_sync` (event loop fix)
+- End-to-end pipeline tested against Ergatta APK; all 7 stages complete successfully
 - Post-processing validation on all LLM-powered agents (Round 2 prompt tuning)
 - Round 3: Hybrid regex+LLM extraction for API extractor, per-file LLM calls for network mapper, batched triage for code analyzer, code_deep stage wired up
+
+**Known issues under investigation:**
+- `code_analyzer` `sent_classes` validation filter rejecting ~99% of triage results — only 1 class surviving per run. Root cause: class name format mismatch between path-derived names and LLM-returned names. Needs `pipeline.py` + unpacker output path inspection before fix.
+- `network_mapper` emitting `BASE.URL.PLACEHOLDER` hallucination — LLM inventing a value when base URL is unresolved instead of omitting it.
+- `network_mapper` not surfacing Braze/Firebase domains — those files filtered by `is_library_path` before LLM sees them.
+- `api_extractor` missing core workflow endpoints (`/workout_results`, `/workout_history`, etc.) — scoring function prioritizing config/feature-flag interfaces over core API interfaces.
 
 **Not yet implemented:**
 - Error handling / retry logic in pipeline

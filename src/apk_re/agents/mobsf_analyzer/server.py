@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 MOBSF_URL = os.environ.get("MOBSF_URL", "http://localhost:8000")
 MOBSF_API_KEY = os.environ.get("MOBSF_API_KEY", "changeme")
-SCAN_TIMEOUT = 180  # seconds
+SCAN_TIMEOUT = 600  # seconds
 
 
 def _parse_certificate(report: dict) -> MobSFCertificate | None:
