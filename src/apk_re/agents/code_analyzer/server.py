@@ -154,21 +154,8 @@ def _triage_classes_impl(source_dir: str, mobsf_context_path: str = "") -> str:
                 exc_info=True,
             )
 
-    sent_classes = set()
-    for f in relevant_files:
-        try:
-            rel = str(f.relative_to(path))
-        except ValueError:
-            continue
-        class_name = rel.replace("/", ".").replace(".java", "")
-        if class_name.startswith("sources."):
-            class_name = class_name[len("sources."):]
-        sent_classes.add(class_name)
-
     validated = []
     for cls in all_classes:
-        if cls.class_name not in sent_classes:
-            continue
         if cls.relevance_score > 1.0:
             cls.relevance_score = min(cls.relevance_score / 100.0, 1.0)
         if not cls.flags:

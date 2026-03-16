@@ -70,7 +70,9 @@ def _parse_code_issues(report: dict) -> list[dict[str, str]]:
         severity = str(detail.get("metadata", {}).get("severity", "")).lower()
         if severity not in ("high", "warning", "error"):
             continue
-        for f in detail.get("files", [])[:3]:
+        raw_files = detail.get("files", [])
+        files_list = raw_files if isinstance(raw_files, list) else []
+        for f in files_list[:3]:
             issues.append({
                 "title": str(title)[:100],
                 "severity": severity,
