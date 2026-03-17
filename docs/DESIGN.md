@@ -69,7 +69,7 @@ Stage 3: parallel_analysis (concurrent)
   network_mapper     /   (network_mapper receives mobsf_network_context.txt)
 
 Stage 4: code_triage (sequential)
-  code_analyzer -> scores classes in batches of 5, writes to code_analyzer.json
+  code_analyzer -> scores classes one file per LLM call, writes to code_analyzer.json
                    (receives mobsf_code_context.txt to boost flagged classes)
 
 Stage 5: code_deep (sequential)
@@ -154,7 +154,7 @@ After `mobsf_pre_scan` completes, the coordinator reads `mobsf_analyzer.json` an
 - Produces a SecurityReport with executive summary, per-category analysis, and actionable recommendations
 
 **Code Analyzer** (`agents/code_analyzer/server.py`) -- LLM-powered (glm-4.7-flash). Exposes two tools:
-- `triage_classes` -- pre-filters Java files for security keywords, then sends them to the LLM in batches of 5 (not all at once) for scoring. Post-processing clamps scores to 0.0-1.0 (model outputs percentages), filters hallucinated class names against actual input, and assigns default flags when the LLM returns empty lists.
+- `triage_classes` -- pre-filters Java files for security keywords, then sends each file individually to the LLM (TRIAGE_BATCH_SIZE=1). One file per call prevents context overload on large/dense files on the P40. Post-processing clamps scores to 0.0-1.0 (model outputs percentages) and assigns default flags when the LLM returns empty lists.
 - `analyze_class` -- deep security analysis of a single Java file. Called by the pipeline's `code_deep` stage for classes scoring >= 0.6 in triage.
 
 **String Extractor** (`agents/string_extractor/server.py`) -- Pure regex, no LLM. Scans decompiled Java source for:
@@ -184,7 +184,7 @@ Coordinator                    Agent Container
 ```
 
 Key constraints:
-- Narrow prompts: each LLM call processes 1 file (network mapper, API extractor) or a small batch of 5 (code analyzer triage). No massive concatenated prompts.
+- Narrow prompts: each LLM call processes exactly 1 file across all agents. No multi-file batching.
 - Prompt templates are constants baked into the agent code
 - Structured output enforced via Pydantic JSON schema passed to Ollama
 - Agent reads its own files -- coordinator does not pass file content over MCP
@@ -337,14 +337,36 @@ Models are set via `.env` file: `SMALL_MODEL=qwen2.5-coder:7b`, `REASONING_MODEL
 - Round 3: Hybrid regex+LLM extraction for API extractor, per-file LLM calls for network mapper, batched triage for code analyzer, code_deep stage wired up
 
 **Known issues under investigation:**
-- `code_analyzer` `sent_classes` validation filter rejecting ~99% of triage results — only 1 class surviving per run. Root cause: class name format mismatch between path-derived names and LLM-returned names. Needs `pipeline.py` + unpacker output path inspection before fix.
 - `network_mapper` emitting `BASE.URL.PLACEHOLDER` hallucination — LLM inventing a value when base URL is unresolved instead of omitting it.
 - `network_mapper` not surfacing Braze/Firebase domains — those files filtered by `is_library_path` before LLM sees them.
 - `api_extractor` missing core workflow endpoints (`/workout_results`, `/workout_history`, etc.) — scoring function prioritizing config/feature-flag interfaces over core API interfaces.
 
+**Fixed issues:**
+- `code_analyzer` `sent_classes` filter (fixed 2026-03-15): was rejecting ~99% of triage results due to class name format mismatch. Filter removed entirely; deep analysis score threshold (>= 0.6) is the quality gate.
+- `mobsf_analyzer` `unhashable type: 'slice'` (fixed 2026-03-15): `_parse_code_issues` crashed when MobSF returned `files` as a dict; fixed with `isinstance(raw_files, list)` guard.
+- `code_analyzer` batch timeouts (fixed 2026-03-16): glm-4.7-flash exceeded 600s on batches of 5 files; `TRIAGE_BATCH_SIZE` reduced to 1.
+
 **Not yet implemented:**
 - Error handling / retry logic in pipeline
 - Authentication on the coordinator API
+
+## Per-Agent Documentation
+
+Detailed documentation for each agent lives in `docs/agents/`. Each file covers the agent's algorithm, key constants, I/O contract, and known issues with inline code snippets.
+
+| File | Contents |
+|------|----------|
+| `docs/agents/00-overview.md` | Pipeline diagram, shared volume layout, full agent table |
+| `docs/agents/01-base-agent.md` | `call_ollama`, `create_agent_server`, `LIBRARY_PATH_SEGMENTS`, `is_library_path` |
+| `docs/agents/02-unpacker.md` | jadx + apktool invocation, output layout, Dockerfile |
+| `docs/agents/03-mobsf-analyzer.md` | MobSF REST flow, report parsing, snippet file generation, SCAN_TIMEOUT |
+| `docs/agents/04-manifest-analyzer.md` | LLM triage, permission classification post-processing |
+| `docs/agents/05-string-extractor.md` | Regex filters, entropy calculation, false-positive suppression |
+| `docs/agents/06-network-mapper.md` | Two-phase URL extraction, endpoint validation, deduplication |
+| `docs/agents/07-code-analyzer.md` | Triage loop (TRIAGE_BATCH_SIZE=1), score normalization, deep analysis stage |
+| `docs/agents/08-api-extractor.md` | Four-phase hybrid pipeline, base URL resolution, non-Retrofit fallback |
+| `docs/agents/09-report-synthesizer.md` | Report synthesis prompt, SecurityReport schema |
+| `docs/agents/10-coordinator-pipeline.md` | Stage definitions, MCP client pattern, status tracking |
 
 ## Running with Docker
 
