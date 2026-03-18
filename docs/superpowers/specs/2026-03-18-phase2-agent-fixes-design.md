@@ -13,13 +13,18 @@
 **Fix:** Read timeout from `OLLAMA_TIMEOUT` env var; default 900s.
 
 ```python
-# in call_ollama signature:
+# Add at top of file (not currently imported):
+import os
+
+# in call_ollama signature — change default from 600.0 to None:
 timeout: float | None = None,
 
-# in body:
+# in body — replace hardcoded client construction:
 to = timeout if timeout is not None else float(os.environ.get("OLLAMA_TIMEOUT", "900"))
 client = ollama.Client(host=ollama_host, timeout=to)
 ```
+
+Also update the docstring: change `default 600s` → `default 900s (override with OLLAMA_TIMEOUT env var)`.
 
 **File:** `src/apk_re/agents/base/base_agent.py`
 **Impact:** All agents that call `call_ollama` without an explicit `timeout` pick this up automatically (all of them). Operators can override per-deployment via `OLLAMA_TIMEOUT=1200` in `.env`.
@@ -60,15 +65,25 @@ Append to `SYSTEM_PROMPT`:
 > `If you cannot identify the specific endpoint, use "unknown" in the endpoint field. Do not use placeholder strings like BASE.URL or similar.`
 
 **Layer 2 — Post-LLM normalization** (safety net):
-In the endpoint validation loop, add a blocklist check before `ENDPOINT_PATTERN`:
+Add `_ENDPOINT_BLOCKLIST` at **module scope** alongside `ENDPOINT_PATTERN` (not as a local variable):
 
 ```python
+# Add near ENDPOINT_PATTERN at module level:
 _ENDPOINT_BLOCKLIST = re.compile(
     r'^(BASE\.URL|PLACEHOLDER|BASE_URL|YOUR_|EXAMPLE\.|localhost:0)',
     re.IGNORECASE
 )
+```
 
-# in the validation loop:
+Then update the validation loop in `_map_network_impl` (currently a single-condition loop):
+
+```python
+# Replace:
+for finding in all_findings:
+    if not ENDPOINT_PATTERN.match(finding.endpoint):
+        finding.endpoint = "unknown"
+
+# With:
 for finding in all_findings:
     if _ENDPOINT_BLOCKLIST.match(finding.endpoint):
         finding.endpoint = "unknown"
