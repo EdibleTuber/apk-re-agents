@@ -207,3 +207,65 @@ async def test_execute_agent_tools_triage_stage_unchanged(tmp_path):
         "triage_classes", arguments={"source_dir": "/work/decompiled/jadx"}
     )
     assert result == {"classes": []}
+
+
+@pytest.mark.asyncio
+async def test_code_deep_strips_sources_prefix(tmp_path):
+    """class_name starting with 'sources.' is stripped before path construction."""
+    pipeline = Pipeline(shared_volume=str(tmp_path))
+
+    findings_dir = tmp_path / "findings" / "job1"
+    findings_dir.mkdir(parents=True)
+    triage_data = {
+        "classes": [
+            {"class_name": "sources.com.ergatta.Foo", "relevance_score": 0.8,
+             "summary": "", "flags": ["network"]}
+        ]
+    }
+    (findings_dir / "code_analyzer.json").write_text(json.dumps(triage_data))
+
+    job = JobRequest(apk_path="/tmp/test.apk", job_id="job1")
+    session = MagicMock()
+    session.call_tool = AsyncMock(
+        return_value=MagicMock(content=[MagicMock(text="{}")])
+    )
+
+    await pipeline._execute_agent_tools(
+        session, "code_analyzer", ["analyze_class"], job, stage_name="code_deep"
+    )
+
+    call_args = session.call_tool.call_args
+    file_path = call_args[1]["arguments"]["file_path"]
+    assert "sources/sources" not in file_path, "double 'sources/' prefix in path"
+    assert file_path.endswith("sources/com/ergatta/Foo.java")
+
+
+@pytest.mark.asyncio
+async def test_code_deep_strips_inner_class_suffix(tmp_path):
+    """class_name with '$InnerClass' suffix is stripped to the outer class file."""
+    pipeline = Pipeline(shared_volume=str(tmp_path))
+
+    findings_dir = tmp_path / "findings" / "job2"
+    findings_dir.mkdir(parents=True)
+    triage_data = {
+        "classes": [
+            {"class_name": "com.ergatta.Foo$Builder", "relevance_score": 0.9,
+             "summary": "", "flags": ["auth"]}
+        ]
+    }
+    (findings_dir / "code_analyzer.json").write_text(json.dumps(triage_data))
+
+    job = JobRequest(apk_path="/tmp/test.apk", job_id="job2")
+    session = MagicMock()
+    session.call_tool = AsyncMock(
+        return_value=MagicMock(content=[MagicMock(text="{}")])
+    )
+
+    await pipeline._execute_agent_tools(
+        session, "code_analyzer", ["analyze_class"], job, stage_name="code_deep"
+    )
+
+    call_args = session.call_tool.call_args
+    file_path = call_args[1]["arguments"]["file_path"]
+    assert "$" not in file_path, "inner class '$' leaked into file path"
+    assert file_path.endswith("sources/com/ergatta/Foo.java")

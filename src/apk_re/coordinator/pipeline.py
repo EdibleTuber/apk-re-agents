@@ -182,7 +182,11 @@ class Pipeline:
                     deep_results = []
                     for cls in classes:
                         if cls.get("relevance_score", 0) >= 0.6:
-                            class_path = f"{source_dir}/sources/{cls['class_name'].replace('.', '/')}.java"
+                            cn = cls['class_name']
+                            if cn.startswith("sources."):
+                                cn = cn[len("sources."):]
+                            cn = cn.split("$")[0]
+                            class_path = f"{source_dir}/sources/{cn.replace('.', '/')}.java"
                             result = await session.call_tool(
                                 "analyze_class", arguments={"file_path": class_path}
                             )
