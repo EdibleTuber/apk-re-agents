@@ -25,6 +25,11 @@ def test_system_prompt_mentions_security_and_report():
     assert len(SYSTEM_PROMPT) > 50
 
 
+def test_system_prompt_has_grounding_constraint():
+    """SYSTEM_PROMPT must instruct the model not to hallucinate."""
+    assert "Only report findings explicitly present" in SYSTEM_PROMPT
+
+
 @patch("apk_re.agents.report_synthesizer.server.call_ollama")
 def test_synthesize_report_calls_ollama(mock_call_ollama):
     mock_result = SecurityReport(

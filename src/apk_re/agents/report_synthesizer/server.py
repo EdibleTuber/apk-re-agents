@@ -27,7 +27,9 @@ Synthesize all findings into a coherent security report:
 - recommendations: Actionable security recommendations based on findings
 
 Be concise but thorough. Focus on security implications, not implementation details.
-Prioritize findings by severity. Flag anything that could be exploited."""
+Prioritize findings by severity. Flag anything that could be exploited.
+
+Only report findings explicitly present in the data above. Do not infer, speculate, or add findings not supported by the provided input."""
 
 
 class SecurityReport(BaseModel):
