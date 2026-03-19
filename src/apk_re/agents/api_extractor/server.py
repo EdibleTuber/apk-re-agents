@@ -90,7 +90,7 @@ DO NOT extract:
 
 IMPORTANT: Only extract URLs that appear VERBATIM in the code. Do NOT fabricate, modify, or complete partial URLs."""
 
-MAX_CHARS_PER_FILE = 8000
+MAX_CHARS_PER_FILE = 16000
 
 
 # --- Pydantic schemas for LLM enrichment ---

@@ -9,6 +9,7 @@ from apk_re.agents.code_analyzer.server import (
     ANALYSIS_PROMPT,
     SECURITY_KEYWORDS,
     TRIAGE_BATCH_SIZE,
+    MAX_CHARS_PER_FILE,
     TriageResult,
     _find_relevant_files,
 )
@@ -255,3 +256,7 @@ def test_triage_batch_failure_continues(mock_call_ollama):
     # First batch failed, second succeeded — should have results from second batch
     assert len(parsed["classes"]) >= 1
     assert mock_call_ollama.call_count == 2
+
+
+def test_max_chars_per_file_is_16000():
+    assert MAX_CHARS_PER_FILE == 16000

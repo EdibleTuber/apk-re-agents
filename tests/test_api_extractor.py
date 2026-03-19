@@ -7,6 +7,7 @@ from apk_re.agents.api_extractor.server import (
     create_api_extractor_server,
     ENRICHMENT_PROMPT,
     FALLBACK_SYSTEM_PROMPT,
+    MAX_CHARS_PER_FILE,
     ApiAnalysisResult,
     NON_API_URL_PATTERNS,
     RETROFIT_ANNOTATION,
@@ -545,3 +546,7 @@ def test_fallback_prompt_exists():
     """Fallback prompt should contain endpoint extraction instructions."""
     assert "DO NOT" in FALLBACK_SYSTEM_PROMPT
     assert "VERBATIM" in FALLBACK_SYSTEM_PROMPT
+
+
+def test_max_chars_per_file_is_16000():
+    assert MAX_CHARS_PER_FILE == 16000
