@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from typing import TypeVar
 
@@ -32,7 +33,7 @@ def call_ollama(
     ollama_host: str = "http://localhost:11434",
     model: str = "qwen2.5-coder:7b",
     system_prompt: str | None = None,
-    timeout: float = 600.0,
+    timeout: float | None = None,
 ) -> T:
     """Call Ollama and return a validated Pydantic model.
 
@@ -42,11 +43,12 @@ def call_ollama(
         ollama_host: Ollama server URL.
         model: Model name to use.
         system_prompt: Optional system prompt.
-        timeout: HTTP timeout in seconds for the Ollama request (default 600s).
+        timeout: HTTP timeout in seconds for the Ollama request (default 900s, override with OLLAMA_TIMEOUT env var).
     """
     import ollama
 
-    client = ollama.Client(host=ollama_host, timeout=timeout)
+    to = timeout if timeout is not None else float(os.environ.get("OLLAMA_TIMEOUT", "900"))
+    client = ollama.Client(host=ollama_host, timeout=to)
 
     messages = []
     if system_prompt:
