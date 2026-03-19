@@ -13,6 +13,9 @@ from apk_re.agents.network_mapper.server import (
     _FP_URL_PREFIXES,
     _is_fp_url,
     HARDCODED_URL,
+    ENDPOINT_PATTERN,
+    _ENDPOINT_BLOCKLIST,
+    MAX_CHARS_PER_FILE,
 )
 from apk_re.agents.base.base_agent import LIBRARY_PATH_SEGMENTS
 from apk_re.schemas import NetworkFinding
@@ -273,3 +276,30 @@ def test_llm_failure_logged_not_raised(mock_call_ollama):
     parsed = json.loads(result)
     assert len(parsed["findings"]) >= 1
     assert parsed["findings"][0]["endpoint"] == "https://api.example.com"
+
+
+def test_endpoint_blocklist_catches_placeholder():
+    """BASE.URL.PLACEHOLDER must be caught by _ENDPOINT_BLOCKLIST."""
+    assert _ENDPOINT_BLOCKLIST.match("BASE.URL.PLACEHOLDER")
+    assert _ENDPOINT_BLOCKLIST.match("BASE.URL")
+    assert _ENDPOINT_BLOCKLIST.match("base.url.placeholder")  # case-insensitive
+
+
+def test_endpoint_blocklist_does_not_catch_real_endpoints():
+    """Real endpoints must NOT be caught by the blocklist."""
+    assert not _ENDPOINT_BLOCKLIST.match("https://api.example.com")
+    assert not _ENDPOINT_BLOCKLIST.match("api.example.com")
+    assert not _ENDPOINT_BLOCKLIST.match("unknown")
+
+
+def test_placeholder_would_pass_endpoint_pattern():
+    """Confirm BASE.URL passes ENDPOINT_PATTERN (this is the bug the blocklist fixes)."""
+    assert ENDPOINT_PATTERN.match("BASE.URL.PLACEHOLDER")
+
+
+def test_max_chars_per_file_is_16000():
+    assert MAX_CHARS_PER_FILE == 16000
+
+
+def test_system_prompt_discourages_placeholders():
+    assert "placeholder" in SYSTEM_PROMPT.lower() or "unknown" in SYSTEM_PROMPT.lower()

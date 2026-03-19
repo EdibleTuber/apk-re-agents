@@ -36,7 +36,8 @@ Focus on security-relevant findings:
 - Certificate pinning implementations (or lack thereof)
 - Custom TrustManagers that may disable SSL validation
 - WebSocket connections
-- Raw socket usage"""
+- Raw socket usage
+If you cannot identify the specific endpoint, use "unknown" in the endpoint field. Do not use placeholder strings like BASE.URL or similar."""
 
 NETWORK_KEYWORDS = re.compile(
     r'(?:OkHttp|Retrofit|HttpURLConnection|HttpClient|WebSocket|'
@@ -82,7 +83,7 @@ def _is_fp_url(url: str) -> bool:
 
 MAX_FILES = 40
 MAX_FILE_SIZE = 500 * 1024  # 500KB
-MAX_CHARS_PER_FILE = 8000
+MAX_CHARS_PER_FILE = 16000
 
 
 
@@ -96,6 +97,11 @@ ENDPOINT_PATTERN = re.compile(
     r'|localhost'                          # localhost
     r')',
     re.IGNORECASE
+)
+
+_ENDPOINT_BLOCKLIST = re.compile(
+    r'^(BASE\.URL|PLACEHOLDER|BASE_URL|YOUR_|EXAMPLE\.|localhost:0)',
+    re.IGNORECASE,
 )
 
 
@@ -219,7 +225,9 @@ def _map_network_impl(source_dir: str, mobsf_context_path: str = "") -> str:
             logger.warning("LLM call failed for file %s", rel, exc_info=True)
 
     for finding in all_findings:
-        if not ENDPOINT_PATTERN.match(finding.endpoint):
+        if _ENDPOINT_BLOCKLIST.match(finding.endpoint):
+            finding.endpoint = "unknown"
+        elif not ENDPOINT_PATTERN.match(finding.endpoint):
             finding.endpoint = "unknown"
 
     seen: set[tuple[str, str]] = set()
