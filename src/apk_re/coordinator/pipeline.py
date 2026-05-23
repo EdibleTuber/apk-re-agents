@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from mcp import ClientSession
-from mcp.client.sse import sse_client
+from mcp.client.streamable_http import streamablehttp_client
 
 from apk_re.schemas import JobRequest, JobStatus
 
@@ -36,7 +36,7 @@ class Pipeline:
         else:
             # Default: docker-compose networking (service_name:8080)
             self.agent_urls = {
-                name: f"http://{name}:8080/sse" for name in self.AGENT_NAMES
+                name: f"http://{name}:8080/mcp" for name in self.AGENT_NAMES
             }
         self.stages = self._default_stages()
 
@@ -105,7 +105,7 @@ class Pipeline:
         logger.info("Calling agent: %s (stage: %s)", agent_name, stage_name)
         try:
             # Per-file LLM calls can take 30-60min total; default 5min timeout is too short
-            async with sse_client(url, sse_read_timeout=60 * 60) as (read, write):
+            async with streamablehttp_client(url) as (read, write, *_):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
 
