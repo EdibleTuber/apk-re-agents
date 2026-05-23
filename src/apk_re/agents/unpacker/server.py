@@ -66,4 +66,4 @@ def create_unpacker_server():
 
 if __name__ == "__main__":
     server = create_unpacker_server()
-    server.run(transport="sse")
+    server.run(transport="streamable-http")

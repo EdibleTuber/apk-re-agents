@@ -316,4 +316,4 @@ def create_string_extractor_server():
 
 if __name__ == "__main__":
     server = create_string_extractor_server()
-    server.run(transport="sse")
+    server.run(transport="streamable-http")
