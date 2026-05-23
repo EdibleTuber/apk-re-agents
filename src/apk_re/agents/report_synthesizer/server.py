@@ -190,4 +190,4 @@ def create_report_synthesizer_server():
 
 if __name__ == "__main__":
     server = create_report_synthesizer_server()
-    server.run(transport="sse")
+    server.run(transport="streamable-http")

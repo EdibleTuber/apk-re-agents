@@ -120,4 +120,4 @@ def create_manifest_analyzer_server():
 
 if __name__ == "__main__":
     server = create_manifest_analyzer_server()
-    server.run(transport="sse")
+    server.run(transport="streamable-http")
